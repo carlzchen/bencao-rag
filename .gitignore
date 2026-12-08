@@ -1,0 +1,117 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+
+# 环境与密钥
+.env
+
+# Node
+node_modules/
+dist/
+
+# 数据(入库过程产物与上传文件)
+data/raw/uploads/
+data/markdown/
+data/media/
+
+# IDE / OS
+.idea/
+.vscode/
+.DS_Store
+
+# 本地模型权重(不提交)
+/models/
+
+# Chrome 调试用独立 profile
+/.chrome-zhihu-profile/
+
+
+# ===== portfolio-secure baseline (managed) =====
+# --- secrets / credentials ---
+.env
+.env.*
+!.env.example
+*.env.bak*
+*.pem
+*.key
+*.p12
+*.pfx
+*.keystore
+*.jks
+id_rsa*
+id_ed25519*
+credentials.json
+service-account*.json
+secrets.*
+*.secret
+
+# --- local / host-specific config containing api keys or public hosts ---
+config.local.*
+*.local
+deploy/.env
+deploy/hosts.local
+hosts.local
+*.private.*
+
+# --- python ---
+.venv/
+.venv310/
+venv/
+env/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.uv/
+.ipynb_checkpoints/
+htmlcov/
+.coverage*
+
+# --- node / frontend build ---
+node_modules/
+dist/
+build/
+.vite/
+*.tsbuildinfo
+npm-debug.log*
+yarn-error.log*
+
+# --- java ---
+target/
+*.class
+
+# --- logs / runtime artifacts ---
+logs/
+*.log
+*.pid
+*.out
+
+# --- local databases / dumps ---
+*.db
+*.db-journal
+*.sqlite
+*.sqlite3
+*.dump
+*.sql.gz
+
+# --- browser profiles / caches / downloaded binaries ---
+.chrome-*-profile/
+.chrome-profile/
+.cache/
+tmp/
+.tmp/
+
+# --- os / ide ---
+.DS_Store
+Thumbs.db
+.idea/
+*.iml
+.vscode/
+!.vscode/extensions.json
+# ===== end portfolio-secure baseline =====
+
+models/

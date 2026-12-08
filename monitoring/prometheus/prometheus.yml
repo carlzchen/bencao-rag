@@ -1,0 +1,43 @@
+# 鹰眼监控 · Prometheus 主配置
+# 采集目标：RAG 后端应用指标、Kafka 指标、Prometheus 与 Alertmanager 自身
+global:
+  scrape_interval: 15s          # 每 15 秒采集一次
+  evaluation_interval: 15s      # 每 15 秒评估一次告警规则
+  external_labels:
+    project: tcm-rag
+    system: eagle-eye
+
+# 告警规则文件：判断「RAG 项目是否异常」
+rule_files:
+  - /etc/prometheus/rules/*.yml
+
+# 命中规则后把告警推给 Alertmanager，由它去重分组后回调后端发邮件
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ["alertmanager:9093"]
+
+scrape_configs:
+  # RAG 后端：HTTP 请求量/错误率/耗时、应用异常计数、依赖健康、业务指标
+  - job_name: tcm-backend
+    metrics_path: /api/metrics
+    scrape_timeout: 10s
+    static_configs:
+      # 注意：这里不要加 component 标签——指标自带 component="mysql|milvus|redis|kafka"，
+      # 同名 target label 会把原标签挤成 exported_component，导致看板和告警取不到值。
+      - targets: ["backend:8000"]
+
+  # Kafka：Broker 数、Topic 消息数、消费组积压(lag)
+  - job_name: kafka
+    static_configs:
+      - targets: ["kafka_exporter:9308"]
+        labels:
+          component: kafka
+
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+
+  - job_name: alertmanager
+    static_configs:
+      - targets: ["alertmanager:9093"]

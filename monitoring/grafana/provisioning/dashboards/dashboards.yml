@@ -1,0 +1,11 @@
+apiVersion: 1
+providers:
+  - name: 鹰眼看板
+    orgId: 1
+    folder: 鹰眼
+    type: file
+    disableDeletion: false
+    updateIntervalSeconds: 30
+    allowUiUpdates: true
+    options:
+      path: /var/lib/grafana/dashboards

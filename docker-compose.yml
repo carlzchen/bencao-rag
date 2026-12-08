@@ -1,0 +1,288 @@
+# 中药材智能 RAG 知识库 - 本地/服务器统一容器编排
+# 用法:
+#   启动基础设施(MySQL + Milvus):      docker compose up -d mysql etcd minio milvus
+#   附加 Neo4j 知识图谱:               docker compose --profile graph up -d
+#   构建并启动后端:                    docker compose up -d --build backend
+#   构建并启动前端:                    docker compose up -d --build frontend
+
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: tcm-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-tcm123456}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-tcm_rag}
+    command: --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
+    ports:
+      - "${MYSQL_PORT:-3306}:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-ptcm123456"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  etcd:
+    image: quay.io/coreos/etcd:v3.5.25
+    container_name: tcm-etcd
+    restart: unless-stopped
+    environment:
+      - ETCD_AUTO_COMPACTION_MODE=revision
+      - ETCD_AUTO_COMPACTION_RETENTION=1000
+      - ETCD_QUOTA_BACKEND_BYTES=4294967296
+    command: etcd -advertise-client-urls=http://etcd:2379 -listen-client-urls http://0.0.0.0:2379 --data-dir /etcd
+    volumes:
+      - etcd_data:/etcd
+
+  minio:
+    image: minio/minio:RELEASE.2023-03-20T20-16-18Z
+    container_name: tcm-minio
+    restart: unless-stopped
+    environment:
+      MINIO_ACCESS_KEY: minioadmin
+      MINIO_SECRET_KEY: minioadmin
+    command: minio server /minios --console-address :9001
+    volumes:
+      - minio_data:/minios
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  milvus:
+    # 注：本机无 v2.4.15 且镜像源不可达时，使用本地已有的 v3.0.0 亦可
+    # （v3 需配套 pymilvus>=3.0 客户端，见 backend/app/db/milvus.py）
+    image: milvusdb/milvus:v3.0.0
+    container_name: tcm-milvus
+    restart: unless-stopped
+    command: ["milvus", "run", "standalone"]
+    environment:
+      ETCD_ENDPOINTS: etcd:2379
+      MINIO_ADDRESS: minio:9000
+      MINIO_REGION: us-east-1
+    ports:
+      - "${MILVUS_PORT:-19540}:19530"
+    volumes:
+      - milvus_data:/var/lib/milvus
+    depends_on:
+      - etcd
+      - minio
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9091/healthz"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+
+  backend:
+    build: ./backend
+    container_name: tcm-backend
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      TCM_MYSQL_HOST: mysql
+      TCM_MYSQL_PORT: "3306"
+      TCM_MYSQL_USER: root
+      TCM_MYSQL_PASSWORD: ${MYSQL_ROOT_PASSWORD:-tcm123456}
+      TCM_MYSQL_DB: ${MYSQL_DATABASE:-tcm_rag}
+      TCM_MILVUS_HOST: milvus
+      TCM_MILVUS_PORT: "19530"
+      TCM_NEO4J_URI: bolt://neo4j:7687
+      TCM_NEO4J_USER: neo4j
+      TCM_NEO4J_PASSWORD: ${NEO4J_PASSWORD:-neo4j123456}
+      TCM_MODEL_DIR: /app/models
+      TCM_DATA_DIR: /app/data
+      TCM_REDIS_URL: redis://redis:6379/0
+      TCM_KAFKA_BOOTSTRAP: kafka:9092
+    ports:
+      - "${BACKEND_PORT:-8000}:8000"
+    volumes:
+      - ./data:/app/data
+      - /Users/solaris/models:/app/models:ro
+    depends_on:
+      mysql:
+        condition: service_healthy
+      milvus:
+        condition: service_started
+    profiles: ["app"]
+
+  email_worker:
+    build: ./backend
+    container_name: tcm-email-worker
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      TCM_MYSQL_HOST: mysql
+      TCM_MYSQL_PORT: "3306"
+      TCM_MYSQL_USER: root
+      TCM_MYSQL_PASSWORD: ${MYSQL_ROOT_PASSWORD:-tcm123456}
+      TCM_MYSQL_DB: ${MYSQL_DATABASE:-tcm_rag}
+      TCM_KAFKA_BOOTSTRAP: kafka:9092
+      TCM_DATA_DIR: /app/data
+    command: ["python", "-m", "app.workers.email_worker"]
+    volumes:
+      - ./data:/app/data
+    depends_on:
+      mysql:
+        condition: service_healthy
+    profiles: ["app"]
+
+  redis:
+    image: redis:7-alpine
+    container_name: tcm-redis
+    restart: unless-stopped
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  kafka:
+    image: apache/kafka:3.7.0
+    container_name: tcm-kafka
+    restart: unless-stopped
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093,PLAINTEXT_HOST://:9094
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,PLAINTEXT_HOST://localhost:9094
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+    ports:
+      - "9094:9094"
+    volumes:
+      - kafka_data:/var/lib/kafka/data
+
+  kafka_ui:
+    image: provectuslabs/kafka-ui:latest
+    container_name: tcm-kafka-ui
+    restart: unless-stopped
+    environment:
+      KAFKA_CLUSTERS_0_NAME: tcm-local
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:9092
+      DYNAMIC_CONFIG_ENABLED: "true"
+      SERVER_SERVLET_CONTEXT_PATH: /
+    ports:
+      - "${KAFKA_UI_PORT:-8080}:8080"
+    depends_on:
+      - kafka
+
+  redis_ui:
+    image: rediscommander/redis-commander:latest
+    container_name: tcm-redis-ui
+    restart: unless-stopped
+    environment:
+      REDIS_HOSTS: local:redis:6379
+    ports:
+      - "${REDIS_UI_PORT:-8081}:8081"
+    depends_on:
+      - redis
+
+  # ---------------- 鹰眼监控 (Prometheus + Grafana) ----------------
+  kafka_exporter:
+    # 把 Kafka 的 Broker/Topic/消费组积压暴露成 Prometheus 指标
+    image: danielqsj/kafka-exporter:v1.7.0
+    container_name: tcm-kafka-exporter
+    restart: unless-stopped
+    command: ["--kafka.server=kafka:9092"]
+    ports:
+      - "${KAFKA_EXPORTER_PORT:-9308}:9308"
+    depends_on:
+      - kafka
+
+  prometheus:
+    image: prom/prometheus:v2.53.0
+    container_name: tcm-prometheus
+    restart: unless-stopped
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--storage.tsdb.retention.time=15d"
+      - "--web.enable-lifecycle"
+    ports:
+      - "${PROMETHEUS_PORT:-9090}:9090"
+    volumes:
+      - ./monitoring/prometheus:/etc/prometheus:ro
+      - prometheus_data:/prometheus
+    depends_on:
+      - kafka_exporter
+
+  alertmanager:
+    image: prom/alertmanager:v0.27.0
+    container_name: tcm-alertmanager
+    restart: unless-stopped
+    command:
+      - "--config.file=/etc/alertmanager/alertmanager.yml"
+      - "--storage.path=/alertmanager"
+    ports:
+      - "${ALERTMANAGER_PORT:-9093}:9093"
+    volumes:
+      - ./monitoring/alertmanager:/etc/alertmanager:ro
+      - alertmanager_data:/alertmanager
+
+  grafana:
+    image: grafana/grafana:11.1.0
+    container_name: tcm-grafana
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-tcm123456}
+      GF_AUTH_ANONYMOUS_ENABLED: "true"        # 允许匿名只读，便于前端页面内嵌看板
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_SECURITY_ALLOW_EMBEDDING: "true"
+      GF_USERS_DEFAULT_THEME: light
+    ports:
+      - "${GRAFANA_PORT:-3000}:3000"
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana_data:/var/lib/grafana
+    depends_on:
+      - prometheus
+
+  neo4j:
+    image: neo4j:5.20-community
+    container_name: tcm-neo4j
+    restart: unless-stopped
+    environment:
+      NEO4J_AUTH: neo4j/${NEO4J_PASSWORD:-neo4j123456}
+    ports:
+      - "7474:7474"
+      - "7687:7687"
+    volumes:
+      - neo4j_data:/data
+    profiles: ["graph"]
+
+  frontend:
+    build: ./frontend
+    container_name: tcm-frontend
+    restart: unless-stopped
+    ports:
+      - "${FRONTEND_PORT:-5173}:80"
+    depends_on:
+      - backend
+    profiles: ["app"]
+
+volumes:
+  prometheus_data:
+  grafana_data:
+  alertmanager_data:
+  mysql_data:
+  etcd_data:
+  minio_data:
+  milvus_data:
+  neo4j_data:
+  redis_data:
+  kafka_data:

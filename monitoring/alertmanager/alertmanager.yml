@@ -1,0 +1,29 @@
+# 鹰眼 · Alertmanager：对 Prometheus 触发的告警做分组、抑制与去重，
+# 再统一回调 RAG 后端 webhook，由后端按等级决定收件人并发邮件。
+global:
+  resolve_timeout: 5m
+
+route:
+  receiver: eagle-webhook
+  group_by: ["alertname", "severity"]
+  group_wait: 10s        # 首次告警等 10 秒，聚合同组告警
+  group_interval: 1m     # 同组新告警最短间隔
+  repeat_interval: 1h    # 未恢复的告警每小时重复提醒
+  routes:
+    - matchers:
+        - severity = "fatal"
+      receiver: eagle-webhook
+      group_wait: 0s      # 致命告警不等待，立即上报
+      repeat_interval: 30m
+
+receivers:
+  - name: eagle-webhook
+    webhook_configs:
+      - url: http://backend:8000/api/alerts/webhook
+        send_resolved: true    # 恢复时也回调，页面自动消警
+
+# 致命告警发生时抑制同项目的严重告警，避免重复打扰
+inhibit_rules:
+  - source_matchers: [severity = "fatal"]
+    target_matchers: [severity = "severe"]
+    equal: ["project"]

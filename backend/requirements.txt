@@ -1,0 +1,37 @@
+# Web
+fastapi>=0.110,<1.0
+uvicorn[standard]>=0.29
+python-multipart>=0.0.9
+# 配置/校验
+pydantic>=2.6,<3.0
+pydantic-settings>=2.2
+# MySQL
+SQLAlchemy>=2.0,<2.1
+PyMySQL>=1.1
+cryptography>=42.0
+# Milvus(服务端 v3.0.0 需配套 pymilvus>=3)
+pymilvus>=3.0.1,<4.0
+# 嵌入与重排 (BGE-M3 / bge-reranker; 依赖 torch/transformers)
+FlagEmbedding>=1.2.10
+# 文档解析
+beautifulsoup4>=4.12
+lxml>=5.1
+markdownify>=0.11.6
+requests>=2.31
+pypdf>=4.0
+python-docx>=1.1
+# 管道编排 (展示条件路由)
+langgraph>=0.1
+# Neo4j
+neo4j>=5.20
+# 多级缓存
+cachetools>=5.3
+redis>=5.0
+# 消息队列（Kafka）
+kafka-python>=2.0.2
+# 中药百科拼音索引
+pypinyin>=0.51
+# PDF 内嵌图片解码
+Pillow>=10.0
+# 鹰眼监控指标(Prometheus 抓取)
+prometheus-client>=0.20

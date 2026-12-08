@@ -1,0 +1,112 @@
+# 鹰眼告警规则
+# severity 标签决定邮件收件人：
+#   severe(严重) -> 主送接口人
+#   fatal(致命)  -> 主送接口人 + 抄送接口人领导(升级处理)
+groups:
+  - name: tcm-rag-availability
+    rules:
+      - alert: RAG后端服务不可用
+        expr: up{job="tcm-backend"} == 0
+        for: 1m
+        labels:
+          severity: fatal
+          project: tcm-rag
+        annotations:
+          summary: "RAG 后端服务无法采集指标，疑似进程退出或端口不通"
+          description: "Prometheus 连续 1 分钟抓不到 {{ $labels.instance }} 的指标，RAG 全部接口不可用。"
+          root_cause: "backend 容器进程退出 / 端口 8000 不可达 / 应用启动失败"
+
+      - alert: 依赖组件不可用
+        expr: tcm_dependency_up == 0
+        for: 1m
+        labels:
+          severity: fatal
+          project: tcm-rag
+        annotations:
+          summary: "RAG 依赖组件 {{ $labels.component }} 不可用"
+          description: "组件 {{ $labels.component }} 健康检查连续 1 分钟失败，依赖它的入库或检索会全部失败。"
+          root_cause: "容器未启动 / 网络不通 / 凭据错误"
+
+      - alert: Kafka不可用
+        expr: kafka_brokers < 1
+        for: 1m
+        labels:
+          severity: fatal
+          project: tcm-rag
+        annotations:
+          summary: "Kafka 集群无可用 Broker"
+          description: "kafka_brokers = {{ $value }}，邮件通知队列不可用。"
+          root_cause: "Kafka 容器退出 / KRaft 控制器异常"
+
+  - name: tcm-rag-errors
+    rules:
+      - alert: 接口错误率过高
+        expr: |
+          sum(rate(tcm_http_requests_total{status=~"5.."}[5m]))
+          /
+          clamp_min(sum(rate(tcm_http_requests_total[5m])), 0.001) > 0.1
+        for: 2m
+        labels:
+          severity: severe
+          project: tcm-rag
+        annotations:
+          summary: "RAG 接口 5xx 错误率超过 10%"
+          description: "最近 5 分钟错误率 {{ $value | humanizePercentage }}，检索或入库大面积失败。"
+          root_cause: "应用代码异常或依赖超时，详见鹰眼异常明细"
+
+      - alert: 应用异常持续产生
+        expr: increase(tcm_exceptions_total[5m]) > 3
+        for: 1m
+        labels:
+          severity: severe
+          project: tcm-rag
+        annotations:
+          summary: "5 分钟内应用异常超过 3 次({{ $labels.exception }})"
+          description: "异常类型 {{ $labels.exception }}，等级 {{ $labels.level }}。"
+          root_cause: "见鹰眼页面异常明细中的文件/方法/行号"
+
+      - alert: 入库双库一致性失败
+        expr: increase(tcm_ingestion_total{status="FAILED"}[10m]) > 0
+        for: 1m
+        labels:
+          severity: fatal
+          project: tcm-rag
+        annotations:
+          summary: "药材入库失败，可能出现 Milvus 与 MySQL 不一致"
+          description: "10 分钟内有 {{ $value }} 次入库失败并触发补偿，需核对双库数据。"
+          root_cause: "Milvus 写入失败 / 一致性校验块数不符"
+
+  - name: tcm-rag-performance
+    rules:
+      - alert: 检索响应过慢
+        expr: histogram_quantile(0.95, sum(rate(tcm_search_duration_seconds_bucket[10m])) by (le)) > 120
+        for: 5m
+        labels:
+          severity: severe
+          project: tcm-rag
+        annotations:
+          summary: "检索 P95 耗时超过 120 秒"
+          description: "P95 = {{ $value }}s，CPU 推理压力过大或缓存失效。"
+          root_cause: "模型冷加载 / 缓存未命中 / 精排候选过多"
+
+      - alert: 邮件通知积压
+        expr: kafka_consumergroup_lag{consumergroup="tcm-email-worker"} > 5
+        for: 5m
+        labels:
+          severity: severe
+          project: tcm-rag
+        annotations:
+          summary: "邮件队列积压 {{ $value }} 条未消费"
+          description: "消费组 tcm-email-worker 积压，通知邮件无法及时送达。"
+          root_cause: "email_worker 进程退出 / SMTP 认证失败"
+
+      - alert: 邮件发送失败
+        expr: delta(tcm_email_notifications{status="FAILED"}[10m]) > 0
+        for: 1m
+        labels:
+          severity: severe
+          project: tcm-rag
+        annotations:
+          summary: "10 分钟内有邮件发送失败"
+          description: "失败 {{ $value }} 封，维护人可能收不到入库通知。"
+          root_cause: "SMTP 授权码失效 / 收件人地址错误 / 网络不通"
